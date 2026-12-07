@@ -1,0 +1,39 @@
+name: "✨ 新功能與體驗優化提案"
+description: "提出新功能需求、競品借鏡方案或 UI/UX 改進項目"
+title: "[Feature] "
+labels: ["feature", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "解決的使用者痛點 / 商業價值"
+      placeholder: "為什麼要做這個功能？沒有它時使用者遇到什麼麻煩？"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "建議做法與操作流程"
+      placeholder: "簡述修改前 vs. 修改後的使用者操作流程，若有競品參考可附上連結或報告路徑"
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "驗收標準（Definition of Done）"
+      placeholder: |
+        - [ ] 使用者可以...
+        - [ ] 手機版 390px 畫面正常無破版
+        - [ ] 補齊對應自動化測試與主管版修改 Log
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: "建議優先級"
+      options:
+        - "P1-high（下版核心目標）"
+        - "P2-medium（排入後續版本）"
+        - "P3-low（長期靈感池）"
+    validations:
+      required: true

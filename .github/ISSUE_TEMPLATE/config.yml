@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📋 查看主管版修改紀錄（Executive Changelog）
+    url: https://github.com/maochihongNTU/Social-Media-Spot-Storage/blob/main/docs/CHANGELOG_EXECUTIVE.md
+    about: 以非技術白話檢視每個版本的改動內容、問題修復與驗收狀態

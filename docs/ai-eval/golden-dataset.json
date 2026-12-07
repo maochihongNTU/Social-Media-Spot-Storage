@@ -1,0 +1,74 @@
+{
+  "version": "1.0.0",
+  "description": "ALBO Spots AI 景點萃取黃金測試集（由 ai-eval-specialist 維護，任何新增辨識失敗案例皆需去識別化後加入）",
+  "thresholds": {
+    "min_precision": 0.90,
+    "min_recall": 0.85,
+    "max_negative_hallucination_rate": 0.00,
+    "min_valid_json_rate": 1.00
+  },
+  "cases": [
+    {
+      "id": "tw-tainan-multi-food",
+      "category": "台灣多店美食長文",
+      "input_text": "【台南必吃私房美食清單】早餐必吃阿堂鹹粥，料多味美；中午去安平古堡拍照散步；傍晚去神農街喝咖啡；晚餐吃文章牛肉湯，推薦特選牛肉湯和牛肉燥飯！",
+      "expected_places": ["阿堂鹹粥", "安平古堡", "神農街", "文章牛肉湯"],
+      "expected_region_hint": "台南",
+      "expected_recommended_items": {
+        "文章牛肉湯": ["特選牛肉湯", "牛肉燥飯"]
+      }
+    },
+    {
+      "id": "tw-taipei-casual-threads",
+      "category": "Threads 口語分享",
+      "input_text": "週末跟朋友去台北放空～早上先在榕錦時光生活園區喝興波咖啡，下午去華山1914文創園區看展，晚上衝寧夏夜市吃劉芋仔蛋黃芋餅超推🔥",
+      "expected_places": ["榕錦時光生活園區", "興波咖啡", "華山1914文創園區", "寧夏夜市", "劉芋仔蛋黃芋餅"],
+      "expected_region_hint": "台北"
+    },
+    {
+      "id": "jp-tokyo-multilingual",
+      "category": "日本旅遊中英日混雜",
+      "input_text": "東京自由行 Day2 紀錄🇯🇵 早上吃築地場外市場的狐狸屋牛丼，下午逛 Shibuya Sky 看夕陽，晚上預約了挽肉と米 渋谷店，漢堡排真的必吃！",
+      "expected_places": ["築地場外市場", "狐狸屋", "Shibuya Sky", "挽肉と米 渋谷店"],
+      "expected_region_hint": "東京"
+    },
+    {
+      "id": "tw-cafe-single-with-hashtags",
+      "category": "IG 大量 Hashtag 與表情符號",
+      "input_text": "藏在台中西區巷弄的復古咖啡廳✨「感傷唱片行」黑膠音樂配手沖超有氛圍💿☕️ #台中咖啡廳 #台中景點 #文青必去 #ig打卡",
+      "expected_places": ["感傷唱片行"],
+      "expected_region_hint": "台中西區"
+    },
+    {
+      "id": "negative-pure-chitchat",
+      "category": "防幻覺負向測試（無真實地點）",
+      "input_text": "今天下雨好不想出門上班，只想窩在家裡追劇配泡麵，週末一定要好好補眠！",
+      "expected_places": [],
+      "must_be_empty": true
+    },
+    {
+      "id": "negative-generic-words-only",
+      "category": "防幻覺負向測試（僅通用名詞無真實店名）",
+      "input_text": "每次出國都想逛夜市、找間安靜的咖啡廳發呆，順便吃一碗熱騰騰的拉麵。",
+      "expected_places": [],
+      "must_be_empty": true
+    },
+    {
+      "id": "edge-url-plus-caption",
+      "category": "網址與短文混合",
+      "input_text": "https://www.instagram.com/p/example123/ 這間嘉義的「林聰明沙鍋魚頭」排隊超久但真的值得！記得點太陽蛋火雞肉飯",
+      "expected_places": ["林聰明沙鍋魚頭"],
+      "expected_region_hint": "嘉義",
+      "expected_recommended_items": {
+        "林聰明沙鍋魚頭": ["太陽蛋火雞肉飯"]
+      }
+    },
+    {
+      "id": "edge-hotel-and-scenic",
+      "category": "住宿與自然景點混合",
+      "input_text": "宜蘭礁溪小旅行推薦住礁溪老爺酒店，隔天早起去抹茶山（聖母登山步道）流汗，下山吃柯氏蔥油餅剛剛好！",
+      "expected_places": ["礁溪老爺酒店", "聖母登山步道", "柯氏蔥油餅"],
+      "expected_region_hint": "宜蘭礁溪"
+    }
+  ]
+}

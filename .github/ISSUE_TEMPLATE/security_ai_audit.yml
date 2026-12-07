@@ -1,0 +1,34 @@
+name: "🛡️ 專職稽核單（資安成本 / AI 評測 / 維運 DB）"
+description: "記錄資安與 API 費用風險、AI 辨識準確率退步、或資料庫遷移與維運待辦"
+title: "[Audit] "
+labels: ["needs-triage"]
+body:
+  - type: dropdown
+    id: domain
+    attributes:
+      label: "稽核領域"
+      options:
+        - "security-finops（資安漏洞 / API 防盜刷 / 費用風險）"
+        - "ai-eval（Gemini 辨識準確率 / 幻覺 / 延遲問題）"
+        - "devops（資料庫 Migration / 環境變數 / Build 與部署）"
+        - "ux（手機端人因工程 / 排版與互動檢核）"
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: "風險等級"
+      options:
+        - "P0-critical（立即阻斷發佈）"
+        - "P1-high（下版發佈前必解）"
+        - "P2-medium（排程改善）"
+        - "P3-low（建議優化）"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: "風險現象、影響範圍與建議處置"
+      placeholder: "請以主管看得懂的語言說明潛在影響（例：未登入即可呼叫 API 可能導致月帳單暴增），並附上對應檔案路徑"
+    validations:
+      required: true

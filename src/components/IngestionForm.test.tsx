@@ -1,29 +1,119 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
-import { expect, it, describe, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { expect, it, describe, vi, beforeEach } from 'vitest';
 import IngestionForm from './IngestionForm';
 
-describe('IngestionForm', () => {
-  it('renders input field and submit button', () => {
-    render(<IngestionForm />);
-    expect(screen.getByPlaceholderText(/貼上連結或文字描述/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /分析/i })).toBeInTheDocument();
+const { mockProcessSocialMediaPost, mockSavePlaces } = vi.hoisted(() => {
+  const mockProcessSocialMediaPost = vi.fn();
+  const mockSavePlaces = vi.fn();
+  return { mockProcessSocialMediaPost, mockSavePlaces };
+});
+
+vi.mock('../app/actions', () => ({
+  processSocialMediaPost: mockProcessSocialMediaPost,
+  savePlaces: mockSavePlaces,
+}));
+
+describe('IngestionForm User Interactions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
   });
 
-  it('shows loading state on submit and displays parsed locations', async () => {
+  it('renders input field, sample buttons, and image upload area', () => {
     render(<IngestionForm />);
-    
-    const input = screen.getByPlaceholderText(/貼上連結或文字描述/i);
-    const button = screen.getByRole('button', { name: /分析/i });
-    
-    fireEvent.change(input, { target: { value: '去台南吃阿堂鹹粥' } });
-    fireEvent.click(button);
-    
-    // Expect loading state (mocked implementation will resolve eventually)
-    expect(screen.getByText(/處理中/i)).toBeInTheDocument();
-    
-    // In a real test, we would mock the API call and wait for the checkbox list
-    // const checkbox = await screen.findByRole('checkbox', { name: /阿堂鹹粥/i });
-    // expect(checkbox).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/貼文文字並貼在此處/i)).toBeInTheDocument();
+    expect(screen.getByText(/填入台南美食範例/i)).toBeInTheDocument();
+    expect(screen.getByText(/點擊選擇照片/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /開始 AI 分析/i })).toBeInTheDocument();
+  });
+
+  it('fills text when clicking the preset sample button', () => {
+    render(<IngestionForm />);
+    const sampleBtn = screen.getByText(/填入台南美食範例/i);
+    fireEvent.click(sampleBtn);
+
+    const textarea = screen.getByPlaceholderText(/貼文文字並貼在此處/i) as HTMLTextAreaElement;
+    expect(textarea.value).toContain('台南必吃私房美食清單');
+    expect(textarea.value).toContain('文章牛肉湯');
+  });
+
+  it('shows error if submitted with empty text and no image', async () => {
+    render(<IngestionForm />);
+    const submitBtn = screen.getByRole('button', { name: /開始 AI 分析/i });
+    fireEvent.click(submitBtn);
+
+    expect(screen.getByText(/請先輸入貼文文字或上傳截圖/i)).toBeInTheDocument();
+    expect(mockProcessSocialMediaPost).not.toHaveBeenCalled();
+  });
+
+  it('processes text, renders results with badges, and allows saving to collection', async () => {
+    const onPlacesSaved = vi.fn();
+    mockProcessSocialMediaPost.mockResolvedValueOnce([
+      {
+        place_id: 'p1',
+        name: '文章牛肉湯',
+        lat: 22.99,
+        lng: 120.17,
+        formatted_address: '台南市安平區安平路300號',
+        rating: 4.6,
+        category: '美食',
+        recommended_items: ['特選牛肉湯', '牛肉燥飯'],
+      },
+    ]);
+    mockSavePlaces.mockResolvedValueOnce({ success: true });
+
+    render(<IngestionForm onPlacesSaved={onPlacesSaved} />);
+
+    const sampleBtn = screen.getByText(/填入台南美食範例/i);
+    fireEvent.click(sampleBtn);
+
+    const submitBtn = screen.getByRole('button', { name: /開始 AI 分析/i });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('文章牛肉湯')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/⭐ 4.6/i)).toBeInTheDocument();
+    expect(screen.getByText('特選牛肉湯')).toBeInTheDocument();
+    expect(screen.getByText('牛肉燥飯')).toBeInTheDocument();
+
+    const saveBtn = screen.getByText(/確認儲存所選的 1 個地點/i);
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(mockSavePlaces).toHaveBeenCalledTimes(1);
+      expect(onPlacesSaved).toHaveBeenCalledTimes(1);
+    });
+
+    expect(screen.getByText(/成功儲存地點！已同步至您的景點收藏庫/i)).toBeInTheDocument();
+  });
+
+  it('displays descriptive error message if savePlaces fails', async () => {
+    mockProcessSocialMediaPost.mockResolvedValueOnce([
+      {
+        place_id: 'p1',
+        name: '文章牛肉湯',
+        lat: 22.99,
+        lng: 120.17,
+        formatted_address: '台南市安平區安平路300號',
+      },
+    ]);
+    mockSavePlaces.mockRejectedValueOnce(new Error('請先登入後再儲存景點'));
+
+    render(<IngestionForm />);
+    fireEvent.click(screen.getByText(/填入台南美食範例/i));
+    fireEvent.click(screen.getByRole('button', { name: /開始 AI 分析/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('文章牛肉湯')).toBeInTheDocument();
+    });
+
+    const saveBtn = screen.getByText(/確認儲存所選的 1 個地點/i);
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/請先登入後再儲存景點/i)).toBeInTheDocument();
+    });
   });
 });

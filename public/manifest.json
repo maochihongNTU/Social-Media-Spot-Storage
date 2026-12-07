@@ -1,0 +1,17 @@
+{
+  "name": "ALBO Spots - 社群旅遊景點智慧儲存與行程規劃",
+  "short_name": "ALBO Spots",
+  "description": "社群旅遊景點一鍵珍藏 ✕ AI 智慧排程",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#2563eb",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}

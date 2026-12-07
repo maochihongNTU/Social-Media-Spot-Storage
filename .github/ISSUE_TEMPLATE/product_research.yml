@@ -1,0 +1,37 @@
+name: "🔍 產品競品調研任務（實機觀察 / 文件搜集）"
+description: "指派產品研究單位觀察市面上類似軟體的操作流程，或針對無法實機操作的產品搜集官方文件與用戶評論"
+title: "[Research] "
+labels: ["product-research", "needs-triage"]
+body:
+  - type: input
+    id: target_apps
+    attributes:
+      label: "目標觀察競品 / 軟體名稱"
+      placeholder: "例如：Wanderlog、Mindtrip、去趣 chicTrip、Funliday"
+    validations:
+      required: true
+  - type: textarea
+    id: focus_questions
+    attributes:
+      label: "本次想搞清楚的核心問題"
+      placeholder: |
+        1. 他們如何讓使用者最快把 IG / Threads 景點存進系統？
+        2. 他們的地圖與每日行程清單怎麼聯動？
+        3. 用戶在商店 1–3 星負評最常抱怨什麼？
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: "調研策略"
+      options:
+        - "雙軌模式：先瀏覽器實機體驗，遇付費/登入/純 App 牆則自動改文件與評論搜集（推薦）"
+        - "僅實機操作觀察（有公開 Web 版 / Demo）"
+        - "僅文件與市場評論搜集（純行動端 App 或封閉系統）"
+    validations:
+      required: true
+  - type: input
+    id: output_path
+    attributes:
+      label: "預期報告存放路徑"
+      value: "docs/product/competitors/"

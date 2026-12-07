@@ -1,0 +1,66 @@
+name: "🐛 Bug 回報（缺陷追蹤與發佈閘門）"
+description: "回報系統異常、資料錯誤或畫面問題；P0/P1 問題將自動列為下次發佈前必修項目"
+title: "[Bug] "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **發佈閘門規則**：標記為 **P0** 或 **P1** 的 Bug 必須綁定至下一個發佈 Milestone，且在未驗證關閉前禁止發佈。
+  - type: dropdown
+    id: severity
+    attributes:
+      label: "嚴重等級（Severity）"
+      description: "請依對使用者的實際影響評估優先級"
+      options:
+        - "P0-critical（致命：系統崩潰、無法登入、資料遺失、資安/成本外洩）"
+        - "P1-high（高優先：核心流程壞掉，下版發佈前必修）"
+        - "P2-medium（中優先：功能可用但體驗不順）"
+        - "P3-low（低優先：錯字或微小視覺瑕疵）"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: "影響功能模組"
+      options:
+        - "📥 貼文匯入 / Gemini AI 辨識"
+        - "📍 景點收藏庫 / Google Places 驗證"
+        - "🗓️ 多日行程規劃"
+        - "🗺️ 地圖探索與導航"
+        - "⚡ iPhone 捷徑 / Quick Ingest API"
+        - "🔐 登入 / 帳號權限 / Supabase 資料庫"
+        - "📱 手機版排版 / PWA"
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: "白話問題描述（主管看得懂）"
+      description: "請說明使用者實際遇到什麼狀況，以及原本應該發生什麼事"
+      placeholder: "例如：在 iPhone IG 分享貼文到 ALBO 捷徑時，跳出成功通知，但打開網站收藏庫卻看不到該地點。"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: "重現步驟（Steps to Reproduce）"
+      placeholder: |
+        1. 進入「...」頁面
+        2. 點擊「...」
+        3. 觀察到錯誤結果
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "截圖、錯誤訊息或環境資訊（選填）"
+      placeholder: "裝置（iPhone Safari / Desktop Chrome）、截圖或錯誤日誌"
+  - type: checkboxes
+    id: gate
+    attributes:
+      label: "工程與品管驗收要求"
+      options:
+        - label: "已指派至目標發佈 Milestone（P0/P1 必填）"
+        - label: "工程師已補上至少 1 支回歸測試防止復發"
+        - label: "QA 已獨立驗證通過並更新主管版修改 Log"
