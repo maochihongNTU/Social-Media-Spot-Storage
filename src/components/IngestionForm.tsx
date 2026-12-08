@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { processSocialMediaPost, savePlaces } from '../app/actions';
+import { analyzeSocialMediaPostAction, savePlaces } from '../app/actions';
 import type { GooglePlaceData } from '../lib/google-places';
 
 interface IngestionFormProps {
@@ -170,11 +170,16 @@ export default function IngestionForm({ onPlacesSaved }: IngestionFormProps) {
     setHasRestoredDraft(false);
 
     try {
-      const results = await processSocialMediaPost(
+      const actionResult = await analyzeSocialMediaPostAction(
         text,
         imageFile?.base64,
         imageFile?.mimeType
       );
+      if (!actionResult.ok) {
+        setError(actionResult.error);
+        return;
+      }
+      const results = actionResult.places;
       setPlaces(results);
       setSelectedPlaceIds(new Set(results.map((r) => r.place_id)));
       if (results.length === 0) {
@@ -328,7 +333,7 @@ export default function IngestionForm({ onPlacesSaved }: IngestionFormProps) {
                     <span>已載入截圖</span>
                   </div>
                   <p className="text-[11px] text-indigo-700 truncate">
-                    Gemini 3.5 Flash 將自動辨識打卡標籤與店名
+                    Gemini AI 將自動辨識打卡標籤與店名
                   </p>
                 </div>
               </div>

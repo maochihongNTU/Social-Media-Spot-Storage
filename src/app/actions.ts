@@ -1,7 +1,14 @@
 'use server';
 
-import { extractPlacesFromContent } from '../lib/gemini';
-import { validatePlaceWithGoogle, GooglePlaceData } from '../lib/google-places';
+import { type GooglePlaceData } from '../lib/google-places';
+import { extractAndResolvePlaces, savePlacesForUser } from '../lib/places-service';
+import { checkIngestRateLimit, validateIngestPayload } from '../lib/rate-limit';
+import {
+  getUserShortcutTokenStatus,
+  rotateUserShortcutToken,
+  type RotatedShortcutToken,
+  type ShortcutTokenStatus,
+} from '../lib/shortcut-token';
 
 export interface SavedPlaceRecord {
   id: string;
@@ -37,120 +44,82 @@ export interface ItineraryItemRecord {
   place?: SavedPlaceRecord;
 }
 
+export type AnalyzePostActionResult =
+  | { ok: true; places: GooglePlaceData[] }
+  | { ok: false; error: string };
+
+export type RotateShortcutTokenResult =
+  | { ok: true; data: RotatedShortcutToken }
+  | { ok: false; error: string };
+
+export async function analyzeSocialMediaPostAction(
+  text?: string,
+  imageBase64?: string,
+  mimeType: string = 'image/jpeg'
+): Promise<AnalyzePostActionResult> {
+  const { createClient } = await import('@/utils/supabase/server');
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { ok: false, error: '請先登入後再解析景點' };
+  }
+
+  const validation = validateIngestPayload(text, imageBase64, mimeType);
+  if (!validation.ok) {
+    return { ok: false, error: validation.error };
+  }
+
+  const rateLimit = await checkIngestRateLimit(user.id);
+  if (!rateLimit.allowed) {
+    return {
+      ok: false,
+      error: `操作過於頻繁，請於 ${rateLimit.retryAfterSeconds} 秒後再試`,
+    };
+  }
+
+  try {
+    const places = await extractAndResolvePlaces(supabase, user.id, text, imageBase64, mimeType);
+    return { ok: true, places };
+  } catch (error) {
+    console.error('Failed to process social media post in Server Action:', error);
+    return { ok: false, error: '解析過程中發生錯誤，請稍後再試。' };
+  }
+}
+
 export async function processSocialMediaPost(
   text?: string,
   imageBase64?: string,
   mimeType: string = 'image/jpeg'
 ): Promise<GooglePlaceData[]> {
-  try {
-    // 1. Extract structured places using Gemini (Multimodal text + image)
-    const extractedPlaces = await extractPlacesFromContent(text, imageBase64, mimeType);
-    
-    if (extractedPlaces.length === 0) {
-      return [];
-    }
-    
-    // 2. Check local database cache to save Google Maps API calls & money
-    const { createClient } = await import('@/utils/supabase/server');
-    const supabase = await createClient();
-
-    const validationPromises = extractedPlaces.map(async (item) => {
-      // Check cache in saved_places table first
-      try {
-        const { data: cached } = await supabase
-          .from('saved_places')
-          .select('place_name, formatted_address, lat, lng, google_place_id, rating, opening_hours')
-          .eq('place_name', item.name)
-          .limit(1)
-          .maybeSingle();
-
-        if (cached && cached.lat && cached.lng && cached.google_place_id) {
-          return {
-            place_id: cached.google_place_id,
-            name: cached.place_name,
-            lat: cached.lat,
-            lng: cached.lng,
-            formatted_address: cached.formatted_address,
-            rating: cached.rating,
-            opening_hours: cached.opening_hours,
-            category: item.category,
-            recommended_items: item.recommended_items,
-          } as GooglePlaceData;
-        }
-      } catch (cacheErr) {
-        console.warn('Cache lookup skipped:', cacheErr);
-      }
-
-      // If not cached, query Google Maps Places API with the enhanced query
-      return await validatePlaceWithGoogle(
-        item.query || item.name,
-        item.name,
-        item.category,
-        item.recommended_items
-      );
-    });
-
-    const validationResults = await Promise.all(validationPromises);
-    
-    // 3. Filter out nulls (places not found)
-    const validPlaces = validationResults.filter((place): place is GooglePlaceData => place !== null);
-    
-    return validPlaces;
-  } catch (error) {
-    console.error('Failed to process social media post in Server Action:', error);
-    throw new Error('Failed to parse locations');
+  const result = await analyzeSocialMediaPostAction(text, imageBase64, mimeType);
+  if (!result.ok) {
+    throw new Error(result.error);
   }
+  return result.places;
 }
 
 export async function savePlaces(places: GooglePlaceData[], sourceText: string) {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
-  
-  const { data: { user } } = await supabase.auth.getUser();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) throw new Error('請先登入後再儲存景點');
 
-  if (!places || places.length === 0) {
-    return { success: true, count: 0 };
-  }
-
-  const upsertData = places.map(place => ({
-    user_id: user.id,
-    source_text: sourceText || '',
-    place_name: (place.name || '未知名稱').trim(),
-    formatted_address: place.formatted_address || '未提供完整地址',
-    lat: typeof place.lat === 'number' ? place.lat : 25.0339,
-    lng: typeof place.lng === 'number' ? place.lng : 121.5644,
-    google_place_id: place.place_id || `spot_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    rating: typeof place.rating === 'number' ? place.rating : null,
-    opening_hours: (place.opening_hours as Record<string, unknown>) || null
-  }));
-
-  // 1. Try upsert first
-  const { error: upsertError } = await supabase
-    .from('saved_places')
-    .upsert(upsertData, { onConflict: 'user_id,google_place_id' });
-  
-  if (upsertError) {
-    console.warn('Upsert onConflict error, falling back to direct insert:', upsertError);
-    // If unique constraint is missing in database (code 42P10), execute direct insert
-    const { error: insertError } = await supabase
-      .from('saved_places')
-      .insert(upsertData);
-
-    if (insertError) {
-      console.error('Failed to insert places into Supabase:', insertError);
-      throw new Error(`儲存地點失敗: ${insertError.message || '資料庫寫入錯誤'}`);
-    }
-  }
-  
-  return { success: true, count: places.length };
+  return await savePlacesForUser(supabase, user.id, places, sourceText);
 }
 
 export async function getSavedPlaces(): Promise<SavedPlaceRecord[]> {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) return [];
 
   const { data, error } = await supabase
@@ -171,7 +140,9 @@ export async function deleteSavedPlace(id: string) {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) throw new Error('Unauthorized');
 
   const { error } = await supabase
@@ -192,7 +163,9 @@ export async function getItineraries(): Promise<ItineraryRecord[]> {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) return [];
 
   const { data: itineraries, error } = await supabase
@@ -257,7 +230,9 @@ export async function createItinerary(title: string, startDate: string, endDate:
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) throw new Error('Unauthorized');
 
   const { data, error } = await supabase
@@ -283,7 +258,9 @@ export async function deleteItinerary(id: string) {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) throw new Error('Unauthorized');
 
   const { error } = await supabase
@@ -300,14 +277,19 @@ export async function deleteItinerary(id: string) {
   return { success: true };
 }
 
-export async function addPlaceToItinerary(itineraryId: string, savedPlaceId: string, dayNumber: number) {
+export async function addPlaceToItinerary(
+  itineraryId: string,
+  savedPlaceId: string,
+  dayNumber: number
+) {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) throw new Error('Unauthorized');
 
-  // Find max order_index for this day
   const { data: existingItems } = await supabase
     .from('itinerary_items')
     .select('order_index')
@@ -316,16 +298,15 @@ export async function addPlaceToItinerary(itineraryId: string, savedPlaceId: str
     .order('order_index', { ascending: false })
     .limit(1);
 
-  const nextIndex = existingItems && existingItems.length > 0 ? (existingItems[0].order_index + 1) : 1;
+  const nextIndex =
+    existingItems && existingItems.length > 0 ? existingItems[0].order_index + 1 : 1;
 
-  const { error } = await supabase
-    .from('itinerary_items')
-    .insert({
-      itinerary_id: itineraryId,
-      saved_place_id: savedPlaceId,
-      day_number: dayNumber,
-      order_index: nextIndex,
-    });
+  const { error } = await supabase.from('itinerary_items').insert({
+    itinerary_id: itineraryId,
+    saved_place_id: savedPlaceId,
+    day_number: dayNumber,
+    order_index: nextIndex,
+  });
 
   if (error) {
     console.error('Failed to add place to itinerary:', error);
@@ -339,7 +320,9 @@ export async function removePlaceFromItinerary(itineraryItemId: string) {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
 
-  const { data: { user } } = await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
   if (!user) throw new Error('Unauthorized');
 
   const { error } = await supabase
@@ -355,33 +338,44 @@ export async function removePlaceFromItinerary(itineraryItemId: string) {
   return { success: true };
 }
 
+export async function getShortcutTokenStatusAction(): Promise<ShortcutTokenStatus> {
+  const { createClient } = await import('@/utils/supabase/server');
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    throw new Error('請先登入後再查詢捷徑金鑰狀態');
+  }
+
+  return await getUserShortcutTokenStatus(supabase, user.id);
+}
+
+export async function rotateShortcutTokenAction(): Promise<RotateShortcutTokenResult> {
+  const { createClient } = await import('@/utils/supabase/server');
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { ok: false, error: '請先登入後再產生個人捷徑金鑰' };
+  }
+
+  try {
+    const data = await rotateUserShortcutToken(supabase, user.id);
+    return { ok: true, data };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : '無法產生個人捷徑金鑰，請稍後再試';
+    return { ok: false, error: message };
+  }
+}
+
 export async function signOutAction() {
   const { createClient } = await import('@/utils/supabase/server');
   const supabase = await createClient();
   await supabase.auth.signOut();
-  return { success: true };
-}
-
-export async function demoLoginAction() {
-  const { createClient } = await import('@/utils/supabase/server');
-  const { revalidatePath } = await import('next/cache');
-  const supabase = await createClient();
-
-  const demoEmail = 'traveler@albo.app';
-  const demoPassword = 'AlboTestPassword999!';
-
-  const signInRes = await supabase.auth.signInWithPassword({
-    email: demoEmail,
-    password: demoPassword,
-  });
-
-  if (signInRes.error) {
-    await supabase.auth.signUp({
-      email: demoEmail,
-      password: demoPassword,
-    });
-  }
-
-  revalidatePath('/', 'layout');
   return { success: true };
 }

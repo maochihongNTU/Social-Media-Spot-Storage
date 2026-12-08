@@ -1,5 +1,7 @@
 import { expect, it, describe, vi, beforeEach } from 'vitest';
+import * as actionsModule from './actions';
 import {
+  analyzeSocialMediaPostAction,
   processSocialMediaPost,
   savePlaces,
   getSavedPlaces,
@@ -10,16 +12,22 @@ import {
   removePlaceFromItinerary,
   deleteItinerary,
   signOutAction,
-  demoLoginAction,
+  getShortcutTokenStatusAction,
+  rotateShortcutTokenAction,
 } from './actions';
+import { extractPlacesFromContent } from '../lib/gemini';
+import { validatePlaceWithGoogle } from '../lib/google-places';
+import {
+  INGEST_SHORT_MAX_REQUESTS,
+  MAX_INGEST_TEXT_LENGTH,
+  resetInMemoryRateLimits,
+} from '../lib/rate-limit';
 
 // Mock dependencies
 const mockSupabase = {
   auth: {
     getUser: vi.fn(),
     signOut: vi.fn(),
-    signInWithPassword: vi.fn(),
-    signUp: vi.fn(),
   },
   from: vi.fn(),
 };
@@ -28,8 +36,9 @@ vi.mock('@/utils/supabase/server', () => ({
   createClient: vi.fn().mockImplementation(() => Promise.resolve(mockSupabase)),
 }));
 
-vi.mock('next/cache', () => ({
-  revalidatePath: vi.fn(),
+vi.mock('@/utils/supabase/admin', () => ({
+  hasAdminClientConfig: vi.fn().mockReturnValue(false),
+  createAdminClient: vi.fn(),
 }));
 
 vi.mock('../lib/gemini', () => ({
@@ -56,19 +65,71 @@ vi.mock('../lib/google-places', () => ({
   }),
 }));
 
+function mockSavedPlacesCacheResult(cachedRow: Record<string, unknown> | null) {
+  const mockMaybeSingle = vi.fn().mockResolvedValue({ data: cachedRow, error: null });
+  const mockLimit = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle });
+  const mockEqName = vi.fn().mockReturnValue({ limit: mockLimit });
+  const mockEqUser = vi.fn().mockReturnValue({ eq: mockEqName });
+  const mockSelect = vi.fn().mockReturnValue({ eq: mockEqUser });
+  mockSupabase.from.mockReturnValue({ select: mockSelect });
+  return { mockMaybeSingle, mockEqUser, mockEqName };
+}
+
 describe('Server Actions Specification & Execution (Backend Seams)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetInMemoryRateLimits();
     mockSupabase.auth.getUser.mockResolvedValue({
       data: { user: { id: 'user_test_123', email: 'test@example.com' } },
     });
   });
 
-  it('processSocialMediaPost extracts and normalizes places via Gemini and Google Places', async () => {
+  it('does not expose deprecated demoLoginAction (Issue #1)', () => {
+    expect('demoLoginAction' in actionsModule).toBe(false);
+  });
+
+  it('processSocialMediaPost rejects unauthenticated callers without calling Gemini (Issue #1)', async () => {
+    mockSupabase.auth.getUser.mockResolvedValueOnce({ data: { user: null } });
+
+    await expect(processSocialMediaPost('推薦去安平古堡')).rejects.toThrow(
+      '請先登入後再解析景點'
+    );
+    expect(extractPlacesFromContent).not.toHaveBeenCalled();
+  });
+
+  it('processSocialMediaPost queries Google Places cleanly on cache miss without TypeError (Issue #4)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { mockEqUser, mockEqName } = mockSavedPlacesCacheResult(null);
+
     const places = await processSocialMediaPost('推薦去安平古堡');
+
     expect(places.length).toBe(1);
     expect(places[0].name).toBe('安平古堡');
     expect(places[0].place_id).toBe('place_anping');
+    expect(mockEqUser).toHaveBeenCalledWith('user_id', 'user_test_123');
+    expect(mockEqName).toHaveBeenCalledWith('place_name', '安平古堡');
+    expect(validatePlaceWithGoogle).toHaveBeenCalledTimes(1);
+    expect(warnSpy).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('processSocialMediaPost serves cached place from DB on cache hit and skips Google Places API (Issue #4)', async () => {
+    mockSavedPlacesCacheResult({
+      place_name: '安平古堡',
+      formatted_address: '台南市安平區國勝路82號（快取）',
+      lat: 23.001,
+      lng: 120.16,
+      google_place_id: 'cached_place_anping',
+      rating: 4.7,
+      opening_hours: null,
+    });
+
+    const places = await processSocialMediaPost('推薦去安平古堡');
+
+    expect(places.length).toBe(1);
+    expect(places[0].place_id).toBe('cached_place_anping');
+    expect(places[0].formatted_address).toContain('快取');
+    expect(validatePlaceWithGoogle).not.toHaveBeenCalled();
   });
 
   it('savePlaces upserts locations to Supabase saved_places table', async () => {
@@ -95,8 +156,12 @@ describe('Server Actions Specification & Execution (Backend Seams)', () => {
   });
 
   it('savePlaces falls back to direct insert when onConflict unique constraint is missing (code 42P10)', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const mockUpsert = vi.fn().mockResolvedValue({
-      error: { code: '42P10', message: 'there is no unique or exclusion constraint matching the ON CONFLICT specification' },
+      error: {
+        code: '42P10',
+        message: 'there is no unique or exclusion constraint matching the ON CONFLICT specification',
+      },
     });
     const mockInsert = vi.fn().mockResolvedValue({ error: null });
     mockSupabase.from.mockReturnValue({ upsert: mockUpsert, insert: mockInsert });
@@ -118,6 +183,7 @@ describe('Server Actions Specification & Execution (Backend Seams)', () => {
     expect(result.success).toBe(true);
     expect(mockUpsert).toHaveBeenCalled();
     expect(mockInsert).toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   it('savePlaces throws descriptive error when user is not logged in', async () => {
@@ -240,20 +306,98 @@ describe('Server Actions Specification & Execution (Backend Seams)', () => {
     expect(result.success).toBe(true);
   });
 
+  it('getShortcutTokenStatusAction returns active token status for logged-in user (Issue #3)', async () => {
+    const mockMaybeSingle = vi.fn().mockResolvedValue({
+      data: {
+        token_prefix: 'albo_sc_abcdef...',
+        created_at: '2026-12-07T10:00:00.000Z',
+        last_used_at: null,
+      },
+      error: null,
+    });
+    const mockLimit = vi.fn().mockReturnValue({ maybeSingle: mockMaybeSingle });
+    const mockOrder = vi.fn().mockReturnValue({ limit: mockLimit });
+    const mockIs = vi.fn().mockReturnValue({ order: mockOrder });
+    const mockEq = vi.fn().mockReturnValue({ is: mockIs });
+    const mockSelect = vi.fn().mockReturnValue({ eq: mockEq });
+    mockSupabase.from.mockReturnValue({ select: mockSelect });
+
+    const status = await getShortcutTokenStatusAction();
+    expect(status.hasToken).toBe(true);
+    expect(status.tokenPrefix).toBe('albo_sc_abcdef...');
+  });
+
+  it('analyzeSocialMediaPostAction returns structured error on oversized text and rate limit (Production-safe)', async () => {
+    const oversized = await analyzeSocialMediaPostAction('x'.repeat(MAX_INGEST_TEXT_LENGTH + 1));
+    expect(oversized.ok).toBe(false);
+    if (!oversized.ok) expect(oversized.error).toContain('超過上限');
+    expect(extractPlacesFromContent).not.toHaveBeenCalled();
+
+    mockSavedPlacesCacheResult(null);
+    for (let i = 0; i < INGEST_SHORT_MAX_REQUESTS; i++) {
+      const res = await analyzeSocialMediaPostAction(`測試貼文 ${i}`);
+      expect(res.ok).toBe(true);
+    }
+
+    const limited = await analyzeSocialMediaPostAction('超過頻率限制');
+    expect(limited.ok).toBe(false);
+    if (!limited.ok) expect(limited.error).toContain('操作過於頻繁');
+  });
+
+  it('savePlaces deduplicates duplicate google_place_id within the same batch before upsert', async () => {
+    const mockUpsert = vi.fn().mockResolvedValue({ error: null });
+    mockSupabase.from.mockReturnValue({ upsert: mockUpsert });
+
+    const result = await savePlaces(
+      [
+        {
+          place_id: 'dup_place_1',
+          name: '安平古堡',
+          lat: 23.001,
+          lng: 120.16,
+          formatted_address: '台南市安平區國勝路82號',
+        },
+        {
+          place_id: 'dup_place_1',
+          name: '安平古堡',
+          lat: 23.001,
+          lng: 120.16,
+          formatted_address: '台南市安平區國勝路82號',
+        },
+      ],
+      '重複景點貼文'
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.count).toBe(1);
+    expect(mockUpsert).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ google_place_id: 'dup_place_1' })]),
+      { onConflict: 'user_id,google_place_id' }
+    );
+    const passedRows = mockUpsert.mock.calls[0][0] as unknown[];
+    expect(passedRows.length).toBe(1);
+  });
+
+  it('rotateShortcutTokenAction revokes old tokens and returns structured new raw token (Issue #3)', async () => {
+    const mockIs = vi.fn().mockResolvedValue({ error: null });
+    const mockEq = vi.fn().mockReturnValue({ is: mockIs });
+    const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq });
+    const mockInsert = vi.fn().mockResolvedValue({ error: null });
+    mockSupabase.from.mockReturnValue({ update: mockUpdate, insert: mockInsert });
+
+    const rotated = await rotateShortcutTokenAction();
+    expect(rotated.ok).toBe(true);
+    if (rotated.ok) {
+      expect(rotated.data.rawToken).toMatch(/^albo_sc_[a-f0-9]{48}$/);
+    }
+    expect(mockUpdate).toHaveBeenCalled();
+    expect(mockInsert).toHaveBeenCalled();
+  });
+
   it('signOutAction calls supabase.auth.signOut', async () => {
     mockSupabase.auth.signOut.mockResolvedValueOnce({ error: null });
     const result = await signOutAction();
     expect(result.success).toBe(true);
     expect(mockSupabase.auth.signOut).toHaveBeenCalled();
-  });
-
-  it('demoLoginAction signs in or signs up traveler@albo.app demo user', async () => {
-    mockSupabase.auth.signInWithPassword.mockResolvedValueOnce({
-      data: { user: { id: 'demo_user' } },
-      error: null,
-    });
-
-    const result = await demoLoginAction();
-    expect(result.success).toBe(true);
   });
 });

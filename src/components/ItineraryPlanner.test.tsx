@@ -42,6 +42,7 @@ const mockPlaces: SavedPlaceRecord[] = [
     lat: 23.001,
     lng: 120.16,
     google_place_id: 'g-1',
+    created_at: '2026-01-01T00:00:00.000Z',
   },
 ];
 

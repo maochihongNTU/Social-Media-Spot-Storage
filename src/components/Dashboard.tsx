@@ -87,7 +87,7 @@ export default function Dashboard({
         </div>
 
         <div className="flex items-center gap-2.5">
-          <IosShortcutModal variant="button" />
+          <IosShortcutModal variant="button" isAuthenticated={true} />
           <UserNav email={userEmail} />
         </div>
       </header>

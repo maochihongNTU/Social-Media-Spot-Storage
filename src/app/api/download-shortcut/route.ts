@@ -1,9 +1,45 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@/utils/supabase/server';
+import { rotateUserShortcutToken } from '@/lib/shortcut-token';
 import { getRequestOrigin } from '@/utils/url';
 
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 export async function GET(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return NextResponse.json(
+      { error: '請先登入帳號後再下載個人專屬 iPhone 捷徑' },
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  let rawToken: string;
+  try {
+    const rotated = await rotateUserShortcutToken(supabase, user.id);
+    rawToken = rotated.rawToken;
+  } catch (err) {
+    console.error('Failed to issue shortcut token for download:', err);
+    return NextResponse.json(
+      { error: '無法產生個人捷徑金鑰，請稍後再試' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   const origin = getRequestOrigin(request);
-  const targetApiUrl = `${origin}/api/quick-ingest`;
+  const targetApiUrl = escapeXml(`${origin}/api/quick-ingest`);
+  const bearerHeaderValue = escapeXml(`Bearer ${rawToken}`);
 
   const shortcutPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -96,6 +132,30 @@ export async function GET(request: Request) {
 									<string>WFPropertyListObject</string>
 								</dict>
 							</dict>
+							<dict>
+								<key>WFItemType</key>
+								<integer>0</integer>
+								<key>WFKey</key>
+								<dict>
+									<key>Value</key>
+									<dict>
+										<key>string</key>
+										<string>Authorization</string>
+									</dict>
+									<key>WFSerializationType</key>
+									<string>WFPropertyListObject</string>
+								</dict>
+								<key>WFValue</key>
+								<dict>
+									<key>Value</key>
+									<dict>
+										<key>string</key>
+										<string>${bearerHeaderValue}</string>
+									</dict>
+									<key>WFSerializationType</key>
+									<string>WFPropertyListObject</string>
+								</dict>
+							</dict>
 						</array>
 					</dict>
 					<key>WFSerializationType</key>
@@ -141,6 +201,27 @@ export async function GET(request: Request) {
 									<string>WFTextTokenString</string>
 								</dict>
 							</dict>
+							<dict>
+								<key>WFItemType</key>
+								<integer>4</integer>
+								<key>WFKey</key>
+								<dict>
+									<key>Value</key>
+									<dict>
+										<key>string</key>
+										<string>autoSave</string>
+									</dict>
+									<key>WFSerializationType</key>
+									<string>WFPropertyListObject</string>
+								</dict>
+								<key>WFValue</key>
+								<dict>
+									<key>Value</key>
+									<true/>
+									<key>WFSerializationType</key>
+									<string>WFNumberSubstitutableState</string>
+								</dict>
+							</dict>
 						</array>
 					</dict>
 					<key>WFSerializationType</key>
@@ -154,13 +235,75 @@ export async function GET(request: Request) {
 		</dict>
 		<dict>
 			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.detect.dictionary</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>UUID</key>
+				<string>PARSE_JSON_STEP</string>
+				<key>WFInput</key>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>OutputUUID</key>
+						<string>HTTP_REQUEST_STEP</string>
+						<key>Type</key>
+						<string>ActionOutput</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenAttachment</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
+			<string>is.workflow.actions.getvalueforkey</string>
+			<key>WFWorkflowActionParameters</key>
+			<dict>
+				<key>UUID</key>
+				<string>EXTRACT_MESSAGE_STEP</string>
+				<key>WFDictionaryKey</key>
+				<string>message</string>
+				<key>WFInput</key>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>OutputUUID</key>
+						<string>PARSE_JSON_STEP</string>
+						<key>Type</key>
+						<string>ActionOutput</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenAttachment</string>
+				</dict>
+			</dict>
+		</dict>
+		<dict>
+			<key>WFWorkflowActionIdentifier</key>
 			<string>is.workflow.actions.notification</string>
 			<key>WFWorkflowActionParameters</key>
 			<dict>
 				<key>WFNotificationActionBody</key>
-				<string>🎉 ALBO Spots 已成功為您分析並儲存社群景點！</string>
+				<dict>
+					<key>Value</key>
+					<dict>
+						<key>attachmentsByRange</key>
+						<dict>
+							<key>{0, 1}</key>
+							<dict>
+								<key>OutputUUID</key>
+								<string>EXTRACT_MESSAGE_STEP</string>
+								<key>Type</key>
+								<string>ActionOutput</string>
+							</dict>
+						</dict>
+						<key>string</key>
+						<string>&#xFFFC;</string>
+					</dict>
+					<key>WFSerializationType</key>
+					<string>WFTextTokenString</string>
+				</dict>
 				<key>WFNotificationActionTitle</key>
-				<string>ALBO Spots 景點解析成功</string>
+				<string>ALBO Spots 景點匯入結果</string>
 			</dict>
 		</dict>
 	</array>
@@ -172,7 +315,7 @@ export async function GET(request: Request) {
     headers: {
       'Content-Type': 'application/x-apple-shortcut',
       'Content-Disposition': 'attachment; filename="ALBO-Spots.shortcut"',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
     },
   });
 }

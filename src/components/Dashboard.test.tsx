@@ -17,9 +17,24 @@ vi.mock('@/app/actions', () => ({
   getSavedPlaces: vi.fn().mockResolvedValue([]),
   getItineraries: vi.fn().mockResolvedValue([]),
   signOutAction: vi.fn().mockResolvedValue({ success: true }),
+  analyzeSocialMediaPostAction: vi.fn().mockResolvedValue({ ok: true, places: [] }),
   processSocialMediaPost: vi.fn().mockResolvedValue([]),
   savePlaces: vi.fn().mockResolvedValue({ success: true }),
   deleteSavedPlace: vi.fn().mockResolvedValue({ success: true }),
+  getShortcutTokenStatusAction: vi.fn().mockResolvedValue({
+    hasToken: false,
+    tokenPrefix: null,
+    createdAt: null,
+    lastUsedAt: null,
+  }),
+  rotateShortcutTokenAction: vi.fn().mockResolvedValue({
+    ok: true,
+    data: {
+      rawToken: 'albo_sc_mocktoken',
+      tokenPrefix: 'albo_sc_mockto...',
+      createdAt: '2026-12-07T00:00:00.000Z',
+    },
+  }),
 }));
 
 const mockPlaces: SavedPlaceRecord[] = [
@@ -31,6 +46,7 @@ const mockPlaces: SavedPlaceRecord[] = [
     lat: 23.0,
     lng: 120.1,
     google_place_id: 'g1',
+    created_at: '2026-01-01T00:00:00.000Z',
   },
 ];
 
